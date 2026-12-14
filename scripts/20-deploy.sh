@@ -44,7 +44,7 @@ fi
 
 log "Calling the service through the ingress"
 for _ in 1 2 3 4 5; do
-  curl -fsS --max-time 5 "$INGRESS_URL/api/quote"; echo
+  curl -fsS --max-time 5 "$INGRESS_URL/api/quote"
 done
 
 cat <<MSG

@@ -6,7 +6,7 @@
 # Docker installed.
 set -euo pipefail
 
-_caller="${BASH_SOURCE[1]}"
+_caller="${BASH_SOURCE[1]:-$0}"
 
 if [ "${IN_TOOLBOX:-}" != "1" ]; then
   cd "$(dirname "$_caller")/.."

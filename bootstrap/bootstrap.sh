@@ -90,6 +90,10 @@ for _ in $(seq 1 60); do
 done
 kubectl -n kube-system rollout status deploy/traefik --timeout=180s
 
+# Platform overrides for k3s-bundled components (HA ingress, see the file).
+kubectl apply -f /workspace/platform/k3s/
+kubectl -n kube-system rollout status deploy/traefik --timeout=180s
+
 # prepare.sh says "run ONCE". It is idempotent (--overwrite), but we still
 # only run it when the GPU node is not labeled yet, to honour that contract.
 if [ -n "$(kubectl get nodes -l acme.io/node-type=gpu -o name)" ]; then

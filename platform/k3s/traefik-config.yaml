@@ -1,0 +1,45 @@
+# Overrides for the Traefik chart that k3s installs (HelmChartConfig is the
+# k3s-native way to change a bundled chart's values).
+#
+# Found by the reclaim drill: k3s ships Traefik with 1 replica, and it happened
+# to run on the spot node being drained, so the ingress went down for ~9 s
+# while the app pods behind it were fine (43 of 67 requests failed).
+# The ingress is on the request path of everything, so it gets the treatment
+# a production ingress would: two replicas on different nodes, kept off spot
+# capacity, and a PDB so a drain never takes both.
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    deployment:
+      replicas: 2
+    podDisruptionBudget:
+      enabled: true
+      maxUnavailable: 1
+    affinity:
+      nodeAffinity:
+        # Prefer anything that is not spot (on-demand, or the control-plane
+        # node in this local cluster).
+        preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            preference:
+              matchExpressions:
+                - key: acme.io/capacity
+                  operator: NotIn
+                  values: ["spot"]
+    topologySpreadConstraints:
+      # Never both replicas on one node. Cordoned/tainted nodes don't count,
+      # so a drain can always reschedule the evicted replica.
+      - topologyKey: kubernetes.io/hostname
+        maxSkew: 1
+        whenUnsatisfiable: DoNotSchedule
+        nodeTaintsPolicy: Honor
+        # Only count pods of the same rollout; otherwise the old replica that
+        # is still terminating pushes a new one onto a spot node.
+        matchLabelKeys: [pod-template-hash]
+        labelSelector:
+          matchLabels:
+            app.kubernetes.io/name: traefik
