@@ -35,6 +35,13 @@ if [ "$cur" -lt "$min_inotify" ]; then
   log "raising host fs.inotify.max_user_instances $cur -> $min_inotify"
   docker run --rm --privileged --entrypoint sysctl "$(docker inspect "$(hostname)" --format '{{.Config.Image}}')" \
     -w "fs.inotify.max_user_instances=$min_inotify" >/dev/null
+  # After a host reboot the node containers restart on their own, before this
+  # runs, and a node whose containerd already failed stays broken. Restart
+  # the cluster once so every node starts under the new limit.
+  if k3d cluster get "$CLUSTER" >/dev/null 2>&1; then
+    log "restarting cluster '$CLUSTER' under the new limit"
+    k3d cluster stop "$CLUSTER"
+  fi
 fi
 
 # --- 1. cluster -------------------------------------------------------------
@@ -98,12 +105,22 @@ mv "${KUBE_DIR}/config.tmp" "${KUBE_DIR}/config"
 # --- 4. nodes + add-ons -----------------------------------------------------
 want=$((AGENTS + 1))
 log "waiting for $want nodes to register"
+# The API server may still be starting (right after a cluster restart):
+# kubectl failing here must mean "not yet", not abort the script.
 for _ in $(seq 1 60); do
-  have=$(kubectl get nodes --no-headers 2>/dev/null | wc -l)
+  have=$(kubectl get nodes --no-headers 2>/dev/null | wc -l || true)
   [ "$have" -ge "$want" ] && break
   sleep 3
 done
-kubectl wait --for=condition=Ready node --all --timeout=180s
+# After a restart, nodes keep their old Ready=True until the kubelet
+# reports again, so wait for a fresh Ready rather than trusting the first
+# answer; retry while the API is flapping.
+for attempt in $(seq 1 12); do
+  kubectl wait --for=condition=Ready node --all --timeout=30s >/dev/null 2>&1 && break
+  [ "$attempt" = 12 ] && { kubectl get nodes; exit 1; }
+  sleep 5
+done
+kubectl get nodes
 
 log "waiting for coredns and traefik"
 kubectl -n kube-system rollout status deploy/coredns --timeout=180s
