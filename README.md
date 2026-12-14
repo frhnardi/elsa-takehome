@@ -14,7 +14,7 @@ A small Python API shipped the way a platform team would run it:
 | 5. Karpenter + Cloudflare IaC | ✂️ not done | see [what I cut](#what-i-cut-and-why) |
 | 6. Load test + observability | ✅ | [`loadtest/`](loadtest/), [`LOADTEST.md`](LOADTEST.md) |
 | 7. Ops questions | ✅ | [`OPS-ANSWERS.md`](OPS-ANSWERS.md) |
-| AI usage | ⏳ to do | `AI-USAGE.md` |
+| AI usage | ✅ | [`AI-USAGE.md`](AI-USAGE.md) |
 
 ## Quick start
 
