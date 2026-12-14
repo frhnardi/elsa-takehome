@@ -2,7 +2,7 @@ image:
   repository: ghcr.io/frhnardi/quote-api
   # Full git SHA of the commit that built the image. CI rewrites this line
   # after every push to main; ArgoCD then rolls it out.
-  tag: "054cdcc7535add2ce73f991736d9bbf7102b07c6"
+  tag: "cb98bd31728ff03a39793bd055b83c1de77d155b"
   pullPolicy: IfNotPresent
 
 containerPort: 8000
