@@ -1,0 +1,13 @@
+{{- if .Values.monitoring.dashboard.enabled }}
+# Picked up by the Grafana dashboard sidecar (label grafana_dashboard=1).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "quote-api.fullname" . }}-dashboard
+  labels:
+    {{- include "quote-api.labels" . | nindent 4 }}
+    grafana_dashboard: "1"
+data:
+  quote-api.json: |-
+{{ .Files.Get "dashboards/quote-api.json" | indent 4 }}
+{{- end }}

@@ -58,3 +58,17 @@ ingress:
 # Time for endpoints to drop the pod before SIGTERM reaches gunicorn.
 preStopSleepSeconds: 5
 terminationGracePeriodSeconds: 30
+
+# Prometheus Operator objects. Rendered only when the monitoring CRDs exist
+# (installed by scripts/60-loadtest.sh), so Part 2 works without them.
+monitoring:
+  serviceMonitor:
+    enabled: true
+    interval: 15s
+  alert:
+    enabled: true
+    # p95 latency of /api/quote above which users feel it (see LOADTEST.md).
+    latencyP95Seconds: 0.5
+    for: 2m
+  dashboard:
+    enabled: true

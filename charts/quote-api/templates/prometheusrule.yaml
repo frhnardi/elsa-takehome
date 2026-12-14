@@ -1,0 +1,30 @@
+{{- if and .Values.monitoring.alert.enabled (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1/PrometheusRule") }}
+{{- $a := .Values.monitoring.alert }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "quote-api.fullname" . }}
+  labels: {{- include "quote-api.labels" . | nindent 4 }}
+spec:
+  groups:
+    - name: quote-api.slo
+      rules:
+        - alert: QuoteApiLatencyHigh
+          # p95 of /api/quote across all pods. The work itself costs ~100 ms,
+          # so a high p95 means requests are queueing: the HPA has not caught
+          # up, has hit maxReplicas, or the nodes are out of CPU.
+          expr: |
+            histogram_quantile(0.95,
+              sum by (le) (rate(quote_api_request_duration_seconds_bucket{namespace="{{ .Release.Namespace }}", route="/api/quote"}[1m]))
+            ) > {{ $a.latencyP95Seconds }}
+          for: {{ $a.for }}
+          labels:
+            severity: warning
+            service: quote-api
+          annotations:
+            summary: "quote-api p95 latency above {{ $a.latencyP95Seconds }}s for {{ $a.for }}"
+            description: >-
+              p95 is {{ "{{" }} $value | humanizeDuration {{ "}}" }}. Check the HPA
+              (kubectl -n {{ .Release.Namespace }} get hpa quote-api): at maxReplicas,
+              or replicas Pending for lack of node capacity, means scale-out is exhausted.
+{{- end }}
