@@ -17,7 +17,14 @@ ok "Argo CD running"
 log "Registering Argo CD Applications"
 kubectl apply -f argocd/apps/
 wait_app descheduler
-wait_app quote-api
+
+# Make Argo CD fetch Git now and wait for the exact commit on main, so the
+# script never reports success while an older image is still running.
+REPO=$(kubectl -n argocd get application quote-api -o jsonpath='{.spec.source.repoURL}')
+HEAD=$(git ls-remote "$REPO" refs/heads/main | cut -f1)
+kubectl -n argocd annotate application quote-api argocd.argoproj.io/refresh=normal --overwrite >/dev/null
+wait_app quote-api "$HEAD"
+kubectl -n "$APP_NS" rollout status deploy/quote-api --timeout=300s
 
 log "Waiting for the HPA minimum of 3 ready replicas"
 for _ in $(seq 1 60); do

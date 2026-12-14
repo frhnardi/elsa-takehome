@@ -46,13 +46,19 @@ APP_SELECTOR=app.kubernetes.io/name=quote-api
 # host reaches on localhost:$INGRESS_PORT.
 INGRESS_URL="http://k3d-${CLUSTER_NAME}-serverlb"
 
-# Wait until an Argo CD Application is Synced + Healthy.
+# Wait until an Argo CD Application is Synced + Healthy. With a second
+# argument, also wait until the synced Git revision is exactly that commit
+# (otherwise "Synced" can still mean "synced to the commit before the last
+# CI tag bump", since Argo CD only polls Git every 60 s).
 wait_app() {
-  local app=$1 sync health
+  local app=$1 want_rev=${2:-} sync health rev
   for _ in $(seq 1 100); do
     sync=$(kubectl -n argocd get application "$app" -o jsonpath='{.status.sync.status}' 2>/dev/null || true)
     health=$(kubectl -n argocd get application "$app" -o jsonpath='{.status.health.status}' 2>/dev/null || true)
-    [ "$sync" = "Synced" ] && [ "$health" = "Healthy" ] && { ok "$app: Synced / Healthy"; return 0; }
+    rev=$(kubectl -n argocd get application "$app" -o jsonpath='{.status.sync.revision}' 2>/dev/null || true)
+    if [ "$sync" = "Synced" ] && [ "$health" = "Healthy" ] && { [ -z "$want_rev" ] || [ "$rev" = "$want_rev" ]; }; then
+      ok "$app: Synced / Healthy${want_rev:+ at ${rev:0:12}}"; return 0
+    fi
     sleep 6
   done
   kubectl -n argocd get application "$app" -o yaml | sed -n '/^status:/,$p' | head -40 >&2

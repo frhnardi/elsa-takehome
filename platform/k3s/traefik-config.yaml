@@ -16,6 +16,17 @@ spec:
   valuesContent: |-
     deployment:
       replicas: 2
+    # Found by the drill's second run: killing ONE of two replicas still failed
+    # ~50% of requests for 10 s. Traefik stopped accepting on SIGTERM while
+    # kube-proxy kept sending it its share of new connections. With this,
+    # Traefik keeps serving for 10 s after SIGTERM while its readiness ping
+    # already reports "terminating", so it leaves the Service first.
+    ports:
+      web:
+        transport:
+          lifeCycle:
+            requestAcceptGraceTimeout: 10s
+            graceTimeOut: 10s
     podDisruptionBudget:
       enabled: true
       maxUnavailable: 1
