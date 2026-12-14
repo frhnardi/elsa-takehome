@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# Cluster bootstrap. Runs as the one-shot `bootstrap` compose service on every
+# `docker compose up`, so every step here must be idempotent.
+#
+#   1. create (or restart) the k3d cluster: 1 server + 4 agents
+#   2. attach the toolbox container(s) to the k3d network
+#   3. write an in-network kubeconfig to the shared volume
+#   4. wait for nodes + core add-ons, then run troubleshoot/prepare.sh once
+#
+# scripts/00-wait-cluster.sh waits for this container to exit 0.
+set -euo pipefail
+
+CLUSTER="${CLUSTER_NAME:-takehome}"
+AGENTS="${AGENTS:-4}"
+K3S_IMAGE="${K3S_IMAGE:-rancher/k3s:v1.36.7-k3s1}"
+INGRESS_PORT="${INGRESS_PORT:-8088}"
+API_PORT="${API_PORT:-6550}"
+
+NET="k3d-${CLUSTER}"
+SERVER="k3d-${CLUSTER}-server-0"
+KUBE_DIR=/root/.kube
+
+log() { echo "[bootstrap] $(date +%H:%M:%S) $*"; }
+
+# --- 1. cluster -------------------------------------------------------------
+if k3d cluster get "$CLUSTER" >/dev/null 2>&1; then
+  log "cluster '$CLUSTER' exists, making sure it is started"
+  k3d cluster start "$CLUSTER" --wait --timeout 300s
+else
+  # Kubernetes >= 1.35 kubelet refuses to start on cgroup v1 hosts
+  # (failCgroupV1 defaults to true). WSL2 and older distros can still run
+  # Docker on cgroup v1, so opt out there only; cgroup v2 hosts are untouched.
+  extra=()
+  if [ "$(docker info --format '{{.CgroupVersion}}')" = "1" ]; then
+    log "Docker host uses cgroup v1: setting kubelet fail-cgroupv1=false"
+    extra+=(--k3s-arg "--kubelet-arg=fail-cgroupv1=false@server:*"
+            --k3s-arg "--kubelet-arg=fail-cgroupv1=false@agent:*")
+  fi
+  log "creating cluster '$CLUSTER' ($AGENTS agents, $K3S_IMAGE)"
+  k3d cluster create "$CLUSTER" "${extra[@]}" \
+    --image "$K3S_IMAGE" \
+    --agents "$AGENTS" \
+    --api-port "$API_PORT" \
+    --port "${INGRESS_PORT}:80@loadbalancer" \
+    --k3s-arg "--tls-san=${SERVER}@server:0" \
+    --kubeconfig-update-default=false \
+    --kubeconfig-switch-context=false \
+    --wait --timeout 300s
+fi
+
+# --- 2. network -------------------------------------------------------------
+# k3d nodes are sibling containers on the host's Docker. The toolbox reaches
+# the API server by joining the k3d network instead of going through the host.
+PROJECT=$(docker inspect "$(hostname)" \
+  --format '{{index .Config.Labels "com.docker.compose.project"}}')
+for c in $(hostname) $(docker ps -q \
+    --filter "label=com.docker.compose.project=${PROJECT}" \
+    --filter "label=com.docker.compose.service=toolbox"); do
+  if docker inspect "$c" --format '{{json .NetworkSettings.Networks}}' | grep -q "\"${NET}\""; then
+    log "container $c already on $NET"
+  else
+    log "connecting container $c to $NET"
+    docker network connect "$NET" "$c"
+  fi
+done
+
+# --- 3. kubeconfig ----------------------------------------------------------
+mkdir -p "$KUBE_DIR"
+k3d kubeconfig get "$CLUSTER" \
+  | sed -E "s#server: https://[^[:space:]]+#server: https://${SERVER}:6443#" \
+  > "${KUBE_DIR}/config.tmp"
+chmod 600 "${KUBE_DIR}/config.tmp"
+mv "${KUBE_DIR}/config.tmp" "${KUBE_DIR}/config"
+
+# --- 4. nodes + add-ons -----------------------------------------------------
+want=$((AGENTS + 1))
+log "waiting for $want nodes to register"
+for _ in $(seq 1 60); do
+  have=$(kubectl get nodes --no-headers 2>/dev/null | wc -l)
+  [ "$have" -ge "$want" ] && break
+  sleep 3
+done
+kubectl wait --for=condition=Ready node --all --timeout=180s
+
+log "waiting for coredns and traefik"
+kubectl -n kube-system rollout status deploy/coredns --timeout=180s
+for _ in $(seq 1 60); do
+  kubectl -n kube-system get deploy/traefik >/dev/null 2>&1 && break
+  sleep 3
+done
+kubectl -n kube-system rollout status deploy/traefik --timeout=180s
+
+# prepare.sh says "run ONCE". It is idempotent (--overwrite), but we still
+# only run it when the GPU node is not labeled yet, to honour that contract.
+if [ -n "$(kubectl get nodes -l acme.io/node-type=gpu -o name)" ]; then
+  log "nodes already prepared, skipping troubleshoot/prepare.sh"
+else
+  log "running troubleshoot/prepare.sh"
+  sh /workspace/troubleshoot/prepare.sh
+fi
+
+kubectl get nodes -L acme.io/capacity -L acme.io/node-type
+log "cluster ready"
