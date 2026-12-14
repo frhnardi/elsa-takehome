@@ -103,3 +103,10 @@ def quote():
     burn_cpu(CPU_WORK_MS)
     text, author = random.choice(QUOTES)
     return jsonify(quote=text, author=author, pod=POD, version=VERSION)
+
+
+# DELIBERATELY INSECURE - demo branch only, never merged.
+# Proves the Semgrep gate fails the pipeline (see MIGRATION-NOTES.md).
+@app.get("/debug/calc")
+def calc():
+    return jsonify(result=eval(request.args.get("expr", "0")))
