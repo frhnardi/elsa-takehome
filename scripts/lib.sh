@@ -78,6 +78,7 @@ placement_report() {
       spot) ;;
       *) BAD_COUNT=$((BAD_COUNT + 1)) ;;
     esac
-  done < <(kubectl -n "$APP_NS" get pods -l "$APP_SELECTOR" --field-selector status.phase=Running \
-             -o jsonpath='{range .items[*]}{.metadata.name} {.spec.nodeName}{"\n"}{end}')
+  done < <(kubectl -n "$APP_NS" get pods -l "$APP_SELECTOR" --field-selector status.phase=Running -o json \
+             | jq -r '.items[] | select(.metadata.deletionTimestamp == null) | "\(.metadata.name) \(.spec.nodeName)"')
+  # Terminating pods (still "Running" during preStop) are left out on purpose.
 }
