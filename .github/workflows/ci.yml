@@ -1,8 +1,11 @@
 # CI for quote-api. Migrated from ci/legacy.gitlab-ci.yml; see MIGRATION-NOTES.md.
 #
 #   test ─┐
-#         ├─► image: build ─► Trivy gate ─► push ghcr.io/<owner>/quote-api:<git sha> ─► cosign sign
-#   sast ─┘                                 (push + sign on main only; PRs stop after the scan)
+#         ├─► image: build ─► Trivy gate ─► push ghcr.io/<owner>/quote-api:<git sha> ─► cosign sign ─► gitops-bump
+#   sast ─┘                                 (main only from here; PRs stop after the scan)
+#
+# gitops-bump writes the new tag into charts/quote-api/values.yaml and commits
+# it. Argo CD pulls that change; CI never holds cluster credentials.
 #
 # Third-party actions are pinned to full commit SHAs (tags are mutable).
 # Scanners run from pinned official images instead of wrapper actions.
@@ -127,3 +130,28 @@ jobs:
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
         run: cosign sign --yes "$DIGEST"
+
+  gitops-bump:
+    name: bump image tag in Helm values
+    needs: image
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write   # commit the new tag; the only job that can write to the repo
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+      # Commits pushed with GITHUB_TOKEN do not trigger workflows, so this
+      # cannot loop. Rebase first in case main moved while the image built.
+      - name: set image.tag and push
+        run: |
+          sed -i -E "s/^(  tag: ).*/\1\"$GITHUB_SHA\"/" charts/quote-api/values.yaml
+          if git diff --quiet; then echo "tag already $GITHUB_SHA"; exit 0; fi
+          git diff
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "deploy: quote-api ${GITHUB_SHA::12}"
+          git pull --rebase origin main
+          git push origin HEAD:main

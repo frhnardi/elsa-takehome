@@ -1,0 +1,31 @@
+# Descheduler: restores the "at least one replica on on-demand" invariant.
+#
+# The scheduler only enforces topology spread when it PLACES a pod. Two normal
+# events break the invariant afterwards and nothing fixes it on its own:
+#   - HPA scale-down: the ReplicaSet deletes pods from the most crowded node
+#     first, which can be the on-demand node (seen: 10 -> 3 left 3/0).
+#   - drain + uncordon of the on-demand node: replacements went to spot and
+#     never come back.
+# This evicts pods that violate a hard (DoNotSchedule) spread constraint; the
+# scheduler then re-places them, which forces one back onto on-demand.
+# Evictions go through the Eviction API, so the app's PDB is respected.
+kind: Deployment
+deschedulingInterval: 1m
+
+resources:
+  requests: {cpu: 20m, memory: 48Mi}
+  limits: {cpu: 200m, memory: 128Mi}
+
+deschedulerPolicy:
+  profiles:
+    - name: spread-only
+      pluginConfig:
+        - name: RemovePodsViolatingTopologySpreadConstraint
+          args:
+            constraints: [DoNotSchedule]
+            namespaces:
+              include: [quote-api]
+      plugins:
+        balance:
+          enabled:
+            - RemovePodsViolatingTopologySpreadConstraint

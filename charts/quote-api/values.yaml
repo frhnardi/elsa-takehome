@@ -1,0 +1,60 @@
+image:
+  repository: ghcr.io/frhnardi/quote-api
+  # Full git SHA of the commit that built the image. CI rewrites this line
+  # after every push to main; ArgoCD then rolls it out.
+  tag: "ed2b027a9153e9e7e223e65914645f83944356a5"
+  pullPolicy: IfNotPresent
+
+containerPort: 8000
+
+# One gunicorn process per pod can use up to ~1 core (CPU-bound, GIL).
+# Requests are what the HPA percentage is measured against.
+resources:
+  requests:
+    cpu: 250m
+    memory: 96Mi
+  limits:
+    cpu: "1"
+    memory: 192Mi
+
+env:
+  CPU_WORK_MS: "100"
+  GUNICORN_THREADS: "4"
+
+autoscaling:
+  enabled: true
+  minReplicas: 3
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70
+
+# Fallback replica count when autoscaling is disabled.
+replicaCount: 3
+
+pdb:
+  maxUnavailable: 1
+
+placement:
+  # Node label that carries the capacity type (set by troubleshoot/prepare.sh).
+  capacityLabel: acme.io/capacity
+  spotValue: spot
+  onDemandValue: on-demand
+  # Max difference in pod count between the spot and on-demand domains.
+  # With 3 replicas, skew 2 forbids 3/0, so at least one pod must sit on
+  # on-demand, while still allowing a spot-heavy split as the HPA scales out
+  # (e.g. 6/4 at 10 replicas).
+  capacityMaxSkew: 2
+  spotWeight: 100
+
+service:
+  port: 80
+
+ingress:
+  enabled: true
+  className: traefik
+  # Empty host = match any host, so http://localhost:<port>/ works.
+  host: ""
+  path: /
+
+# Time for endpoints to drop the pod before SIGTERM reaches gunicorn.
+preStopSleepSeconds: 5
+terminationGracePeriodSeconds: 30

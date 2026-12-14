@@ -39,3 +39,39 @@ compose_container() {
 
 CLUSTER_NAME="${CLUSTER_NAME:-takehome}"
 INGRESS_PORT="${INGRESS_PORT:-8088}"
+
+APP_NS=quote-api
+APP_SELECTOR=app.kubernetes.io/name=quote-api
+# In-network address of the k3d load balancer, i.e. the same listener the
+# host reaches on localhost:$INGRESS_PORT.
+INGRESS_URL="http://k3d-${CLUSTER_NAME}-serverlb"
+
+# Wait until an Argo CD Application is Synced + Healthy.
+wait_app() {
+  local app=$1 sync health
+  for _ in $(seq 1 100); do
+    sync=$(kubectl -n argocd get application "$app" -o jsonpath='{.status.sync.status}' 2>/dev/null || true)
+    health=$(kubectl -n argocd get application "$app" -o jsonpath='{.status.health.status}' 2>/dev/null || true)
+    [ "$sync" = "Synced" ] && [ "$health" = "Healthy" ] && { ok "$app: Synced / Healthy"; return 0; }
+    sleep 6
+  done
+  kubectl -n argocd get application "$app" -o yaml | sed -n '/^status:/,$p' | head -40 >&2
+  die "$app not Synced/Healthy after 10 min (sync=$sync health=$health)"
+}
+
+# Print running app pods with their node's capacity type. Sets OD_COUNT and
+# BAD_COUNT (pods on a node that is neither spot nor on-demand).
+placement_report() {
+  OD_COUNT=0; BAD_COUNT=0
+  printf '  %-32s %-24s %s\n' POD NODE CAPACITY
+  while read -r pod node; do
+    cap=$(kubectl get node "$node" -o jsonpath='{.metadata.labels.acme\.io/capacity}')
+    printf '  %-32s %-24s %s\n' "$pod" "$node" "${cap:-<none>}"
+    case "$cap" in
+      on-demand) OD_COUNT=$((OD_COUNT + 1)) ;;
+      spot) ;;
+      *) BAD_COUNT=$((BAD_COUNT + 1)) ;;
+    esac
+  done < <(kubectl -n "$APP_NS" get pods -l "$APP_SELECTOR" --field-selector status.phase=Running \
+             -o jsonpath='{range .items[*]}{.metadata.name} {.spec.nodeName}{"\n"}{end}')
+}

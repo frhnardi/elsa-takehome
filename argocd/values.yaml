@@ -1,0 +1,25 @@
+# Argo CD (chart argo/argo-cd 10.20.9, Argo CD v3.6.6), trimmed for a laptop.
+global:
+  # *.localtest.me resolves to 127.0.0.1 in public DNS: no /etc/hosts edits.
+  domain: argocd.localtest.me
+
+configs:
+  params:
+    # TLS ends at the local ingress; no certificate to manage for a demo.
+    server.insecure: true
+  cm:
+    # Poll Git every 60s instead of the default 120s + jitter, so a CI tag
+    # bump shows up quickly. Production would use a webhook instead.
+    timeout.reconciliation: 60s
+    timeout.reconciliation.jitter: 0s
+
+server:
+  ingress:
+    enabled: true
+    ingressClassName: traefik
+
+# Not needed here: no SSO, no notification channels.
+dex:
+  enabled: false
+notifications:
+  enabled: false

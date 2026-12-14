@@ -1,0 +1,23 @@
+# The service itself: our own Helm chart, straight from this repo.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: quote-api
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/frhnardi/elsa-takehome.git
+    targetRevision: main
+    path: charts/quote-api
+    helm:
+      releaseName: quote-api
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: quote-api
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

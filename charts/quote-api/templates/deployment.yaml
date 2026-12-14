@@ -1,0 +1,116 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "quote-api.fullname" . }}
+  labels: {{- include "quote-api.labels" . | nindent 4 }}
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  {{- /* With the HPA on, replicas is left unset so ArgoCD and the HPA never fight over it. */}}
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels: {{- include "quote-api.selectorLabels" . | nindent 6 }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels: {{- include "quote-api.labels" . | nindent 8 }}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: {{ .Values.containerPort | quote }}
+        prometheus.io/path: /metrics
+    spec:
+      serviceAccountName: {{ include "quote-api.fullname" . }}
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.placement }}
+      affinity:
+        nodeAffinity:
+          # Hard: only spot or on-demand nodes. Keeps pods off the GPU pool and
+          # off any node without a capacity label (e.g. the k3d server).
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: {{ .capacityLabel }}
+                    operator: In
+                    values: [{{ .spotValue | quote }}, {{ .onDemandValue | quote }}]
+          # Soft: prefer spot for cost.
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: {{ .spotWeight }}
+              preference:
+                matchExpressions:
+                  - key: {{ .capacityLabel }}
+                    operator: In
+                    values: [{{ .spotValue | quote }}]
+      topologySpreadConstraints:
+        # Hard, across capacity types: guarantees >= 1 replica on on-demand
+        # (see capacityMaxSkew in values.yaml).
+        - topologyKey: {{ .capacityLabel }}
+          maxSkew: {{ .capacityMaxSkew }}
+          whenUnsatisfiable: DoNotSchedule
+          # Cordoned / tainted nodes are not counted as a domain. Without this,
+          # draining the only on-demand node leaves an empty domain that still
+          # counts, and replacement pods on spot would stay Pending.
+          nodeTaintsPolicy: Honor
+          nodeAffinityPolicy: Honor
+          # Count only pods of the same ReplicaSet, so every rollout gets its
+          # own on-demand replica instead of relying on the old one.
+          matchLabelKeys: [pod-template-hash]
+          labelSelector:
+            matchLabels: {{- include "quote-api.selectorLabels" $ | nindent 14 }}
+        # Soft, across nodes: spread when possible, never block scheduling.
+        - topologyKey: kubernetes.io/hostname
+          maxSkew: 1
+          whenUnsatisfiable: ScheduleAnyway
+          matchLabelKeys: [pod-template-hash]
+          labelSelector:
+            matchLabels: {{- include "quote-api.selectorLabels" $ | nindent 14 }}
+      {{- end }}
+      containers:
+        - name: quote-api
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.containerPort }}
+          env:
+            - name: PORT
+              value: {{ .Values.containerPort | quote }}
+            {{- range $k, $v := .Values.env }}
+            - name: {{ $k }}
+              value: {{ $v | quote }}
+            {{- end }}
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 5
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            # Generous: a saturated pod answers slowly but is not dead.
+            timeoutSeconds: 3
+            failureThreshold: 3
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: {{ .Values.preStopSleepSeconds }}
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          # No writable volumes: gunicorn keeps its heartbeat in /dev/shm and
+          # the app never writes to disk. (An emptyDir here would also make
+          # the descheduler refuse to evict these pods.)
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]

@@ -1,0 +1,6 @@
+apiVersion: v2
+name: quote-api
+description: quote-api service with spot-preferring, on-demand-anchored placement
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
