@@ -1,0 +1,129 @@
+# CI for quote-api. Migrated from ci/legacy.gitlab-ci.yml; see MIGRATION-NOTES.md.
+#
+#   test ─┐
+#         ├─► image: build ─► Trivy gate ─► push ghcr.io/<owner>/quote-api:<git sha> ─► cosign sign
+#   sast ─┘                                 (push + sign on main only; PRs stop after the scan)
+#
+# Third-party actions are pinned to full commit SHAs (tags are mutable).
+# Scanners run from pinned official images instead of wrapper actions.
+name: ci
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/quote-api
+  SEMGREP_IMAGE: semgrep/semgrep:1.189.0
+  TRIVY_IMAGE: aquasec/trivy:0.77.0
+
+jobs:
+  test:
+    name: unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # The Dockerfile's `test` stage runs pytest on the same base image and
+      # dependency set the runtime ships with. A failing test fails the build.
+      - name: pytest (Dockerfile test stage)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: app
+          target: test
+          push: false
+          cache-from: type=gha,scope=quote-api
+          cache-to: type=gha,scope=quote-api,mode=max
+
+  sast:
+    name: semgrep (blocking)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # --error: exit 1 on any finding. No allow_failure, no `|| true`.
+      # Exceptions must be an inline `nosemgrep: <rule-id>` with a reason,
+      # so every suppression is visible in code review.
+      - name: semgrep scan
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src "$SEMGREP_IMAGE" \
+            semgrep scan --error --metrics=off \
+              --config p/python \
+              --config p/dockerfile \
+              --config p/secrets \
+              --config p/github-actions
+
+  image:
+    name: build, scan, push
+    needs: [test, sast]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write   # push to GHCR with GITHUB_TOKEN, no stored registry password
+      id-token: write   # keyless cosign signing via GitHub OIDC
+    env:
+      PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: build image (load locally for scanning)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: app
+          target: runtime
+          load: true
+          push: false
+          tags: ${{ env.IMAGE }}:${{ github.sha }}
+          build-args: APP_VERSION=${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=quote-api
+
+      # Gate on HIGH/CRITICAL that have a fix available. Unfixed distro CVEs
+      # are reported but cannot block: nobody could make the build green.
+      - name: trivy image scan (blocking)
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" \
+            image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed \
+            "$IMAGE:$GITHUB_SHA"
+
+      - name: log in to GHCR
+        if: env.PUBLISH == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Push exactly the bytes that were scanned. Tag = full git SHA, never
+      # `latest`: the GitOps repo pins this tag, so it must be immutable.
+      - name: push
+        id: push
+        if: env.PUBLISH == 'true'
+        run: |
+          docker push "$IMAGE:$GITHUB_SHA"
+          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$GITHUB_SHA")
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "Pushed \`$digest\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: env.PUBLISH == 'true'
+      - name: cosign sign (keyless)
+        if: env.PUBLISH == 'true'
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: cosign sign --yes "$DIGEST"

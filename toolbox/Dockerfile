@@ -32,4 +32,8 @@ COPY --from=docker    /usr/local/bin/docker   /usr/local/bin/docker
 ENV IN_TOOLBOX=1 \
     KUBECONFIG=/root/.kube/config
 WORKDIR /workspace
+# Runs as root on purpose: it drives k3d through the host's Docker socket,
+# which is root-equivalent no matter what USER is set, and it is a local-only
+# tool that never runs in the cluster. The app image does run as non-root.
+# nosemgrep: dockerfile.security.missing-user.missing-user
 CMD ["sleep", "infinity"]

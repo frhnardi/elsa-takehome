@@ -32,8 +32,11 @@ ENV PATH=/opt/venv/bin:$PATH \
     PORT=8000
 
 # Numeric UID/GID so Kubernetes runAsNonRoot can verify it without /etc/passwd.
+# The base image's own pip is removed too: unused at runtime, and its vendored
+# setuptools was the only fixable HIGH CVE Trivy found in this image.
 RUN groupadd --system --gid 10001 app \
- && useradd --system --uid 10001 --gid app --no-create-home --shell /usr/sbin/nologin app
+ && useradd --system --uid 10001 --gid app --no-create-home --shell /usr/sbin/nologin app \
+ && python -m pip uninstall -y pip
 
 COPY --from=venv-runtime /opt/venv /opt/venv
 WORKDIR /app
