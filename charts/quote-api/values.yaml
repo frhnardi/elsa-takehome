@@ -6,6 +6,7 @@ image:
   pullPolicy: IfNotPresent
 
 containerPort: 8000
+probePort: 8081
 
 # One gunicorn process per pod can use up to ~1 core (CPU-bound, GIL).
 # Requests are what the HPA percentage is measured against.

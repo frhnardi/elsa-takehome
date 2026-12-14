@@ -112,16 +112,41 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Push exactly the bytes that were scanned. Tag = full git SHA, never
-      # `latest`: the GitOps repo pins this tag, so it must be immutable.
-      - name: push
+      # Publish amd64 + arm64 (reviewers on Apple Silicon run arm64 k3d nodes).
+      # Same buildx builder as the scanned build, so the amd64 layers are the
+      # cached, already-scanned ones. Tag = full git SHA, never `latest`: the
+      # GitOps repo pins this tag, so it must be immutable.
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        if: env.PUBLISH == 'true'
+        with:
+          platforms: arm64
+      - name: push (multi-arch)
         id: push
         if: env.PUBLISH == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: app
+          target: runtime
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ env.IMAGE }}:${{ github.sha }}
+          build-args: APP_VERSION=${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=quote-api
+          cache-to: type=gha,scope=quote-api,mode=max
+
+      # The arm64 image was not part of the scan above: scan it from the
+      # registry. A failure fails this job, so gitops-bump never deploys it.
+      - name: trivy scan arm64 (blocking)
+        if: env.PUBLISH == 'true'
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
         run: |
-          docker push "$IMAGE:$GITHUB_SHA"
-          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$GITHUB_SHA")
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
-          echo "Pushed \`$digest\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "Pushed \`$IMAGE@$DIGEST\` (amd64, arm64)" >> "$GITHUB_STEP_SUMMARY"
+          docker run --rm "$TRIVY_IMAGE" image --platform linux/arm64 \
+            --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed "$IMAGE@$DIGEST"
 
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         if: env.PUBLISH == 'true'
@@ -129,7 +154,7 @@ jobs:
         if: env.PUBLISH == 'true'
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
-        run: cosign sign --yes "$DIGEST"
+        run: cosign sign --yes "$IMAGE@$DIGEST"
 
   gitops-bump:
     name: bump image tag in Helm values

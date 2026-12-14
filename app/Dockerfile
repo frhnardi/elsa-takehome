@@ -43,6 +43,6 @@ WORKDIR /app
 COPY main.py gunicorn.conf.py ./
 
 USER 10001:10001
-EXPOSE 8000
+EXPOSE 8000 8081
 HEALTHCHECK NONE
 CMD ["gunicorn", "--config", "gunicorn.conf.py", "main:app"]

@@ -83,22 +83,27 @@ spec:
           ports:
             - name: http
               containerPort: {{ .Values.containerPort }}
+            # Probe server in its own thread, off the request queue
+            # (app/gunicorn.conf.py): an overloaded pod is not a dead pod.
+            - name: probe
+              containerPort: {{ .Values.probePort }}
           env:
             - name: PORT
               value: {{ .Values.containerPort | quote }}
+            - name: HEALTH_PORT
+              value: {{ .Values.probePort | quote }}
             {{- range $k, $v := .Values.env }}
             - name: {{ $k }}
               value: {{ $v | quote }}
             {{- end }}
           readinessProbe:
-            httpGet: {path: /readyz, port: http}
+            httpGet: {path: /readyz, port: probe}
             periodSeconds: 5
             failureThreshold: 2
           livenessProbe:
-            httpGet: {path: /healthz, port: http}
+            httpGet: {path: /healthz, port: probe}
             initialDelaySeconds: 5
             periodSeconds: 10
-            # Generous: a saturated pod answers slowly but is not dead.
             timeoutSeconds: 3
             failureThreshold: 3
           lifecycle:

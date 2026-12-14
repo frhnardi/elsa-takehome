@@ -67,7 +67,9 @@ kube-state-metrics:
     requests: {cpu: 10m, memory: 32Mi}
     limits: {memory: 128Mi}
 
-prometheus-node-exporter:
-  resources:
-    requests: {cpu: 10m, memory: 16Mi}
-    limits: {memory: 64Mi}
+# Off: every k3d "node" is a container on the same host, so five
+# node-exporters read the same /proc and /sys. Measured: ~0.6 core each,
+# constantly (~3 cores of a 16-core host) for duplicate data that nothing
+# here uses. On real nodes it belongs back on.
+nodeExporter:
+  enabled: false

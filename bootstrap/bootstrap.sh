@@ -22,10 +22,33 @@ KUBE_DIR=/root/.kube
 
 log() { echo "[bootstrap] $(date +%H:%M:%S) $*"; }
 
+# --- 0. host limits --------------------------------------------------------
+# Every k3s node runs containerd + kubelet, each holding inotify instances.
+# The common kernel default (128 per user, shared by ALL containers on the
+# host) runs out with 5 nodes plus other workloads: containerd then fails
+# with "too many open files" and the node never becomes Ready. Raise it to
+# 512 if lower (not persistent: reset on host reboot). Needs a privileged
+# container, which Docker already allows here (k3d nodes are privileged).
+min_inotify=512
+cur=$(cat /proc/sys/fs/inotify/max_user_instances)
+if [ "$cur" -lt "$min_inotify" ]; then
+  log "raising host fs.inotify.max_user_instances $cur -> $min_inotify"
+  docker run --rm --privileged --entrypoint sysctl "$(docker inspect "$(hostname)" --format '{{.Config.Image}}')" \
+    -w "fs.inotify.max_user_instances=$min_inotify" >/dev/null
+fi
+
 # --- 1. cluster -------------------------------------------------------------
 if k3d cluster get "$CLUSTER" >/dev/null 2>&1; then
   log "cluster '$CLUSTER' exists, making sure it is started"
-  k3d cluster start "$CLUSTER" --wait --timeout 300s
+  # After a host reboot the nodes restart on their own, and k3d's load
+  # balancer can come up before the node names resolve (nginx: "host not
+  # found in upstream"); k3d then gives up after 30 s. A retry succeeds.
+  for attempt in 1 2 3; do
+    k3d cluster start "$CLUSTER" --wait --timeout 300s && break
+    [ "$attempt" = 3 ] && exit 1
+    log "cluster start failed (attempt $attempt), retrying in 10 s"
+    sleep 10
+  done
 else
   # Kubernetes >= 1.35 kubelet refuses to start on cgroup v1 hosts
   # (failCgroupV1 defaults to true). WSL2 and older distros can still run
