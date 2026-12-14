@@ -1,3 +1,4 @@
 .env
 *.log
 .terraform/
+loadtest/results/

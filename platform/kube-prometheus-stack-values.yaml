@@ -52,9 +52,11 @@ grafana:
     # On a slow link it never became Ready within 10 min; none are needed.
     plugins:
       preinstall_disabled: true
+  # Grafana 13 was OOMKilled at a 256Mi limit during start-up; it settles at
+  # the usage measured in LOADTEST.md, so request that and leave headroom.
   resources:
-    requests: {cpu: 50m, memory: 128Mi}
-    limits: {memory: 256Mi}
+    requests: {cpu: 50m, memory: 256Mi}
+    limits: {memory: 512Mi}
 
 kube-state-metrics:
   # Export the capacity-type node label so the dashboard can count replicas
